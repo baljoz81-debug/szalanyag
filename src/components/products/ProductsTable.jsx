@@ -12,6 +12,11 @@ const COLUMNS = [
   { key: 'quantity',  label: 'Darabszám (db)',     type: 'number', placeholder: 'db' },
 ];
 
+// Új sor létrejöttekor ebbe az oszlopba fókuszálunk (Szabási hossz).
+// Az addRow() a store-ban másolja az előző sor anyagminőség/típus/méret értékeit,
+// így a felhasználó egyből a hosszt tudja írni.
+const NEW_ROW_FOCUS_COL = COLUMNS.findIndex((c) => c.key === 'cutLength');
+
 function validatePositiveInt(val) {
   const num = parseFloat(val);
   return !isNaN(num) && num > 0 && Number.isInteger(num);
@@ -56,7 +61,9 @@ function ProductsTable({ rows, onUpdateCell, onAddRow, onRemoveRow, warningCells
     if (key === 'Tab' || key === 'Enter') {
       nextCol++;
       if (nextCol >= COLUMNS.length) {
-        nextCol = 0;
+        // Sortörésnél a Szabási hosszra ugrunk (az anyagminőség/típus/méret
+        // az előző sorból öröklődik, így csak a hossz + darabszám marad).
+        nextCol = NEW_ROW_FOCUS_COL;
         nextRow++;
         // Ha az utolsó soron voltunk, adjunk hozzá újat
         if (nextRow >= rows.length) {
@@ -153,7 +160,13 @@ function ProductsTable({ rows, onUpdateCell, onAddRow, onRemoveRow, warningCells
       </table>
 
       <button
-        onClick={onAddRow}
+        onClick={() => {
+          const newRowIndex = rows.length;
+          onAddRow();
+          setTimeout(() => {
+            focusCell(newRowIndex, NEW_ROW_FOCUS_COL);
+          }, 50);
+        }}
         className="mt-3 text-accent hover:text-accent-hover font-body text-sm flex items-center gap-1 transition-colors"
       >
         <span className="text-lg leading-none">+</span> Sor hozzáadása
