@@ -5,15 +5,20 @@ import robotoBoldUrl from '../assets/fonts/Roboto-Bold.ttf?url';
 
 let fontsLoaded = null;
 
+async function fetchFont(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Betűtípus letöltése sikertelen (${res.status})`);
+  return arrayBufferToBase64(await res.arrayBuffer());
+}
+
 export async function ensureRobotoRegistered(doc) {
   if (!fontsLoaded) {
     fontsLoaded = Promise.all([
-      fetch(robotoRegularUrl).then((r) => r.arrayBuffer()),
-      fetch(robotoBoldUrl).then((r) => r.arrayBuffer()),
-    ]).then(([reg, bold]) => ({
-      regular: arrayBufferToBase64(reg),
-      bold:    arrayBufferToBase64(bold),
-    }));
+      fetchFont(robotoRegularUrl),
+      fetchFont(robotoBoldUrl),
+    ]).then(([regular, bold]) => ({ regular, bold }));
+    // Sikertelen letöltést nem jegyzünk meg, így az export újrapróbálható
+    fontsLoaded.catch(() => { fontsLoaded = null; });
   }
   const { regular, bold } = await fontsLoaded;
   doc.addFileToVFS('Roboto-Regular.ttf', regular);

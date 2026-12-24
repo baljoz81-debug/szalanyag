@@ -9,10 +9,6 @@ function BarLengthEditor({ value, defaultValue, isOverride, onChange, onReset, d
   const inputRef = useRef(null);
 
   useEffect(() => {
-    if (!isEditing) setLocalValue(String(value));
-  }, [value, isEditing]);
-
-  useEffect(() => {
     if (isEditing && inputRef.current) {
       inputRef.current.focus();
       inputRef.current.select();

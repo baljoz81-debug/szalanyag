@@ -2,12 +2,13 @@
 // A productsStore-ból átvett sorok másolatát tárolja, override-okkal együtt.
 // Nem persistál localStorage-ba — az F4 fázis fogja JSON exportként/importként kezelni.
 import { create } from 'zustand';
+import { createId, ensureUniqueIds } from '../utils/id';
 
 const isMeaningfulRow = (r) =>
   !!(r && (r.quality || r.type || r.size || r.cutLength || r.quantity));
 
-const cloneRow = (r, idx) => ({
-  id: `${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+const cloneRow = (r) => ({
+  id: createId(),
   quality:   r.quality ?? '',
   type:      r.type ?? '',
   size:      r.size ?? '',
@@ -34,7 +35,8 @@ const useCalculationStore = create((set, get) => ({
 
   setRows: (newRows) => {
     const meaningful = (newRows ?? []).filter(isMeaningfulRow).map(cloneRow);
-    set({ rows: meaningful });
+    // Új adatkészlet: a korábbi anyagokhoz átírt szálhosszak nem érvényesek rá
+    set({ rows: meaningful, barLengthOverrides: {} });
   },
 
   appendRows: (newRows) => {
@@ -66,8 +68,8 @@ const useCalculationStore = create((set, get) => ({
   // F4 — projekt-betöltés: minden mezőt egyszerre felülír, megtartja az ID-ket
   // és a solution mezőt (a setRows ezt elveszítené).
   hydrate: ({ rows, projectName, cutLossOverride, setCountOverride, barLengthOverrides } = {}) => {
-    const safeRows = Array.isArray(rows) ? rows.filter(isMeaningfulRow).map((r, idx) => ({
-      id: r.id || `${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    const safeRows = Array.isArray(rows) ? ensureUniqueIds(rows.filter(isMeaningfulRow)).map((r) => ({
+      id: r.id,
       quality:   r.quality ?? '',
       type:      r.type ?? '',
       size:      r.size ?? '',

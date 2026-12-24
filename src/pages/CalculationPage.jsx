@@ -2,7 +2,9 @@
 import { useMemo, useState } from 'react';
 import useCalculationStore from '../store/calculationStore';
 import useSettingsStore from '../store/settingsStore';
-import { calculatePackingWithSolutions, summarizeForDisplay } from '../utils/binPacking';
+import {
+  buildBarLengthResolver, calculatePackingWithSolutions, getGroupKey, summarizeForDisplay,
+} from '../utils/binPacking';
 import { exportCalculationToExcel } from '../utils/excelExport';
 import { exportCalculationToPdf } from '../utils/pdfExport';
 import { exportCuttingPlanToPdf } from '../utils/cuttingPlanPdf';
@@ -65,14 +67,12 @@ function CalculationPage() {
     [rows, barLengths, effectiveCutLoss, effectiveSetCount, barLengthOverrides],
   );
 
-  // Adott típushoz tartozó beállított szálhossz feloldása (a megoldás dialog-hoz)
-  const resolveBarLengthForType = (type) => {
-    const norm = String(type ?? '').trim().toLowerCase();
-    const hit = barLengths.find((b) => b.type.trim().toLowerCase() === norm);
-    if (hit) return hit.length;
-    const fallback = barLengths.find((b) => !b.deletable);
-    return fallback?.length ?? 6000;
-  };
+  // Adott típushoz tartozó beállított szálhossz feloldása
+  const resolveBar = useMemo(() => buildBarLengthResolver(barLengths), [barLengths]);
+  const resolveBarLengthForType = (type) => resolveBar(type).length;
+  // A megoldás-dialógusnak a csoport átírt szálhosszával kell számolnia
+  const resolveBarLengthForRow = (row) =>
+    barLengthOverrides[getGroupKey(row)] ?? resolveBarLengthForType(row.type);
 
   const hasData = rows.length > 0;
   const { summary } = result;
@@ -94,10 +94,12 @@ function CalculationPage() {
     setTimeout(() => setCopyStatus('idle'), 2000);
   };
 
+  const [pdfError, setPdfError] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const handlePdfExport = async () => {
     if (pdfBusy) return;
     setPdfBusy(true);
+    setPdfError(false);
     try {
       await exportCalculationToPdf({
         groups: result.groups,
@@ -107,6 +109,7 @@ function CalculationPage() {
       });
     } catch (err) {
       console.error('PDF export hiba:', err);
+      setPdfError(true);
     } finally {
       setPdfBusy(false);
     }
@@ -116,6 +119,7 @@ function CalculationPage() {
   const handlePlanPdfExport = async () => {
     if (planPdfBusy) return;
     setPlanPdfBusy(true);
+    setPdfError(false);
     try {
       await exportCuttingPlanToPdf({
         groups: result.groups,
@@ -125,6 +129,7 @@ function CalculationPage() {
       });
     } catch (err) {
       console.error('Szabási terv PDF hiba:', err);
+      setPdfError(true);
     } finally {
       setPlanPdfBusy(false);
     }
@@ -220,8 +225,7 @@ function CalculationPage() {
             <ProblemsPanel
               rows={rows}
               errors={result.errors}
-              skippedRowIds={result.skippedRowIds || []}
-              resolveBarLengthForType={resolveBarLengthForType}
+              resolveBarLengthForRow={resolveBarLengthForRow}
               onSetSolution={setRowSolution}
               onClearSolution={clearRowSolution}
             />
@@ -284,6 +288,11 @@ function CalculationPage() {
                       Exportálás Excel-be
                     </button>
                   </div>
+                  {pdfError && (
+                    <p role="alert" className="font-body text-sm text-danger text-right mb-4">
+                      A PDF elkészítése nem sikerült. Próbáld újra.
+                    </p>
+                  )}
                   <CalculationGroupedTable
                     groups={result.groups}
                     cutLoss={effectiveCutLoss}

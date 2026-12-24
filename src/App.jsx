@@ -1,4 +1,4 @@
-// P1: Routes + Layout wrapper — a DemoCard helyett teljes routing
+// P1: Routes + Layout wrapper
 import { Routes, Route } from 'react-router-dom';
 import Layout from './components/layout/Layout';
 import CalculationPage from './pages/CalculationPage';

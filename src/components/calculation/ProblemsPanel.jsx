@@ -2,9 +2,7 @@
 // minden sorhoz Megoldás / Módosítás / Visszavonás gombokkal.
 import { useMemo, useState } from 'react';
 import ProblemSolutionDialog from './ProblemSolutionDialog';
-
-// A wrapper által generált virtuális rowId (pl. "abc__sp0", "abc__cbar") visszaalakítása az eredeti row.id-re
-const stripVirtualSuffix = (id) => String(id).replace(/__sp\d+$|__cbar$/, '');
+import { collectProblemRows } from '../../utils/problemRows';
 
 const formatSolution = (sol) => {
   if (!sol) return null;
@@ -17,41 +15,14 @@ const formatSolution = (sol) => {
 function ProblemsPanel({
   rows,
   errors,
-  skippedRowIds,
-  resolveBarLengthForType,
+  resolveBarLengthForRow,
   onSetSolution,
   onClearSolution,
 }) {
   const [editingRow, setEditingRow] = useState(null);
 
   // Problémásnak vagy kezeltnek számító sorok összegyűjtése
-  const items = useMemo(() => {
-    const tooLongRowIds = new Set(
-      errors
-        .filter((e) => e.reason === 'piece_too_long')
-        .map((e) => stripVirtualSuffix(e.rowId)),
-    );
-    const skippedSet = new Set(skippedRowIds);
-
-    const list = [];
-    for (const row of rows) {
-      const hasSolution = !!row.solution;
-      const isTooLong = tooLongRowIds.has(row.id);
-      const isSkipped = skippedSet.has(row.id);
-
-      if (!hasSolution && !isTooLong) continue;
-
-      list.push({
-        row,
-        status: hasSolution
-          ? (isTooLong || isSkipped ? 'resolved' : 'resolved')
-          : 'unresolved',
-        // unresolved: van probléma, nincs solution
-        // resolved: van solution
-      });
-    }
-    return list;
-  }, [rows, errors, skippedRowIds]);
+  const items = useMemo(() => collectProblemRows(rows, errors), [rows, errors]);
 
   if (items.length === 0) return null;
 
@@ -98,7 +69,9 @@ function ProblemsPanel({
                 )}
                 {status === 'unresolved' && (
                   <div className="font-body text-xs text-danger mt-0.5">
-                    Hosszabb a szálanyagnál — még nincs megoldás.
+                    {row.solution
+                      ? 'A megoldás egy része hosszabb a jelenlegi szálhossznál, ezért kimarad a kalkulációból — módosítsd.'
+                      : 'Hosszabb a szálanyagnál — még nincs megoldás.'}
                   </div>
                 )}
               </div>
@@ -112,7 +85,7 @@ function ProblemsPanel({
                       : 'bg-panel-hover text-text-primary border border-border-subtle hover:border-accent'
                   }`}
                 >
-                  {status === 'unresolved' ? 'Megoldás' : 'Módosítás'}
+                  {row.solution ? 'Módosítás' : 'Megoldás'}
                 </button>
                 {row.solution && (
                   <button
@@ -133,7 +106,7 @@ function ProblemsPanel({
         <ProblemSolutionDialog
           row={editingRow}
           currentSolution={editingRow.solution}
-          defaultBarLength={resolveBarLengthForType(editingRow.type)}
+          defaultBarLength={resolveBarLengthForRow(editingRow)}
           onSave={(solution) => {
             onSetSolution(editingRow.id, solution);
             setEditingRow(null);

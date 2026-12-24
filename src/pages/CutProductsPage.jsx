@@ -146,6 +146,7 @@ function CutProductsPage() {
   const [pendingTransfer, setPendingTransfer] = useState(null); // P12: { meaningfulRows } — átvitel mód dialog
   const [copyStatus, setCopyStatus] = useState('idle');         // 'idle' | 'copied' | 'error'
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState(false);
 
   const handleImportClick = () => {
     fileInputRef.current?.click();
@@ -156,9 +157,7 @@ function CutProductsPage() {
   };
 
   // Van-e érdemi adat a táblázatban?
-  const hasExistingData = () => {
-    return rows.some((r) => r.quality || r.type || r.size || r.cutLength || r.quantity);
-  };
+  const hasExistingData = rows.some((r) => r.quality || r.type || r.size || r.cutLength || r.quantity);
 
   // P12: átvitel a kalkulációhoz
   const getMeaningfulRows = () =>
@@ -218,12 +217,12 @@ function CutProductsPage() {
 
     setPendingMapping(null);
 
-    if (hasExistingData()) {
+    if (hasExistingData) {
       setPendingImport({ rows: importedRows, sheetName, detectedType, warnings, warningCells: newWarningCells });
     } else {
       finalizeImport(importedRows, sheetName, detectedType, 'replace', warnings, newWarningCells);
     }
-  }, [pendingMapping, finalizeImport]);
+  }, [pendingMapping, finalizeImport, hasExistingData]);
 
   // Munkalap kiválasztása után → oszlopmapping dialog
   const handleSheetSelect = useCallback((sheetName) => {
@@ -254,7 +253,7 @@ function CutProductsPage() {
 
     try {
       const arrayBuffer = await file.arrayBuffer();
-      const { wb, sheetNames } = parseWorkbook(arrayBuffer);
+      const { wb, sheetNames } = parseWorkbook(arrayBuffer, file.name);
 
       if (sheetNames.length > 1) {
         // Több munkalap → választó dialog
@@ -353,10 +352,12 @@ function CutProductsPage() {
   const handlePdfExport = async () => {
     if (pdfBusy) return;
     setPdfBusy(true);
+    setPdfError(false);
     try {
       await exportProductsToPdf({ rows, projectName });
     } catch (err) {
       console.error('PDF export hiba:', err);
+      setPdfError(true);
     } finally {
       setPdfBusy(false);
     }
@@ -531,7 +532,7 @@ function CutProductsPage() {
             <button
               type="button"
               onClick={handleCopy}
-              disabled={!hasExistingData()}
+              disabled={!hasExistingData}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded font-body text-sm font-medium transition-colors border disabled:opacity-40 disabled:cursor-not-allowed ${
                 copyStatus === 'copied'
                   ? 'bg-status-green/15 border-status-green text-status-green'
@@ -549,7 +550,7 @@ function CutProductsPage() {
             <button
               type="button"
               onClick={handlePdfExport}
-              disabled={!hasExistingData() || pdfBusy}
+              disabled={!hasExistingData || pdfBusy}
               className="inline-flex items-center gap-2 bg-panel border border-border-subtle text-text-primary hover:bg-panel-hover disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 rounded font-body text-sm font-medium transition-colors"
             >
               {pdfBusy ? 'PDF készül…' : 'Exportálás PDF-be'}
@@ -557,15 +558,20 @@ function CutProductsPage() {
             <button
               type="button"
               onClick={() => exportProductsToExcel({ rows, projectName })}
-              disabled={!hasExistingData()}
+              disabled={!hasExistingData}
               className="inline-flex items-center gap-2 bg-panel border border-border-subtle text-text-primary hover:bg-panel-hover disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 rounded font-body text-sm font-medium transition-colors"
             >
               Exportálás Excel-be
             </button>
+            {pdfError && (
+              <span role="alert" className="font-body text-sm text-danger">
+                A PDF elkészítése nem sikerült. Próbáld újra.
+              </span>
+            )}
           </div>
 
           <div className="flex items-center">
-            {!hasExistingData() && (
+            {!hasExistingData && (
               <span className="font-body text-sm text-text-secondary mr-3">
                 Tölts fel adatot a táblázatba az átvitelhez.
               </span>
@@ -573,7 +579,7 @@ function CutProductsPage() {
             <button
               type="button"
               onClick={handleTransferClick}
-              disabled={!hasExistingData()}
+              disabled={!hasExistingData}
               className="flex items-center gap-2 px-5 py-2.5 bg-accent text-white rounded font-body text-sm font-medium hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Átvitel a kalkulációhoz
@@ -602,7 +608,10 @@ function CutProductsPage() {
         <PageRangeDialog
           numPages={pendingPdf.numPages}
           onConfirm={handlePdfPageConfirm}
-          onCancel={() => setPendingPdf(null)}
+          onCancel={() => {
+            setPendingPdf(null);
+            setImporting(false);
+          }}
         />
       )}
 

@@ -1,8 +1,9 @@
 // Szabott termékek Zustand store — P5
 import { create } from 'zustand';
+import { createId, ensureUniqueIds } from '../utils/id';
 
 const createEmptyRow = () => ({
-  id: String(Date.now()) + Math.random().toString(36).slice(2, 6),
+  id: createId(),
   quality: '',      // Anyagminőség (pl. S235)
   type: '',         // Típus (pl. laposacél)
   size: '',         // Méret (pl. 40x5)
@@ -49,7 +50,7 @@ const useProductsStore = create((set, get) => ({
   // F4 — projekt-betöltés: nyers sorok beállítása (ID-vel együtt megtartva).
   // Ha üres a beérkező lista, egy üres sor jön létre (mint setRows).
   replaceRows: (newRows) => {
-    const safe = Array.isArray(newRows) ? newRows : [];
+    const safe = Array.isArray(newRows) ? ensureUniqueIds(newRows) : [];
     set({ rows: safe.length > 0 ? safe : [createEmptyRow()] });
   },
 

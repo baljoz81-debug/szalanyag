@@ -88,7 +88,7 @@ function ProblemSolutionDialog({ row, currentSolution, defaultBarLength, onSave,
           {' '}<span className="text-text-primary font-medium">{cutLength} mm × {row.quantity} db</span>
           {defaultBarLength > 0 && (
             <span className="block text-xs mt-1">
-              Beállított szálhossz erre a típusra: {defaultBarLength} mm
+              Jelenlegi szálhossz erre az anyagra: {defaultBarLength} mm
             </span>
           )}
         </p>

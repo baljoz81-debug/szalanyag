@@ -12,7 +12,10 @@ const ceilToTenthMeter = (mm) => Math.ceil(mm / 100) / 10;
 
 const normalizeType = (s) => String(s ?? '').trim().toLowerCase();
 
-const buildBarLengthResolver = (barLengths) => {
+// Egy anyagcsoport kulcsa — ez a barLengthOverrides kulcsa is
+export const getGroupKey = (row) => `${row.quality ?? ''}|${row.type ?? ''}|${row.size ?? ''}`;
+
+export const buildBarLengthResolver = (barLengths) => {
   const map = new Map();
   let fallback = DEFAULT_FALLBACK_BAR_LENGTH;
   for (const bl of barLengths ?? []) {
@@ -50,7 +53,7 @@ export function calculatePacking({ rows = [], barLengths = [], cutLoss = 0, setC
       continue;
     }
 
-    const key = `${row.quality ?? ''}|${row.type ?? ''}|${row.size ?? ''}`;
+    const key = getGroupKey(row);
     let group = groupMap.get(key);
     if (!group) {
       const overrideLen = Number(barLengthOverrides?.[key]);

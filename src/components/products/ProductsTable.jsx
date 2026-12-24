@@ -52,8 +52,13 @@ function ProductsTable({ rows, onUpdateCell, onAddRow, onRemoveRow, warningCells
   const typeOptions = barLengths.map((b) => b.type).filter(Boolean);
 
   // Tab/Enter navigáció: következő cella/sor
-  const handleNavigate = useCallback((rowIndex, colIndex, key) => {
+  const handleNavigate = useCallback((rowIndex, colIndex, key, shiftKey) => {
     if (!tableRef.current) return;
+
+    if (key === 'Tab' && shiftKey) {
+      focusCell(rowIndex, colIndex - 1);
+      return;
+    }
 
     let nextRow = rowIndex;
     let nextCol = colIndex;
@@ -82,10 +87,12 @@ function ProductsTable({ rows, onUpdateCell, onAddRow, onRemoveRow, warningCells
 
   const focusCell = (rowIndex, colIndex) => {
     if (!tableRef.current) return;
-    const cellSpan = tableRef.current.querySelector(
-      `[data-row="${rowIndex}"][data-col="${colIndex}"] span`
+    const cell = tableRef.current.querySelector(
+      `[data-row="${rowIndex}"][data-col="${colIndex}"]`
     );
-    if (cellSpan) cellSpan.click();
+    const select = cell?.querySelector('select');
+    if (select) select.focus();
+    else cell?.querySelector('span')?.click();
   };
 
   return (
@@ -141,7 +148,7 @@ function ProductsTable({ rows, onUpdateCell, onAddRow, onRemoveRow, warningCells
                       type={col.type}
                       placeholder={col.placeholder}
                       validate={col.type === 'number' ? (v) => v === '' || validatePositiveInt(v) : undefined}
-                      onNavigate={(key) => handleNavigate(rowIndex, colIndex, key)}
+                      onNavigate={(key, shiftKey) => handleNavigate(rowIndex, colIndex, key, shiftKey)}
                     />
                   )}
                 </td>

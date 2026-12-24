@@ -38,9 +38,10 @@ const useSettingsStore = create((set, get) => {
     ? { ...DEFAULT_SETTINGS, ...saved }
     : { ...DEFAULT_SETTINGS };
 
-  // Hiányzó default típusok pótlása meglévő beállításokhoz
-  if (saved?.barLengths) {
-    const existingTypes = saved.barLengths.map((b) => b.type.toLowerCase());
+  // Hiányzó default típusok egyszeri pótlása régi mentésekhez. A defaultTypesSeeded
+  // jelző után a hiányzó típus azt jelenti, hogy a felhasználó törölte vagy átnevezte.
+  if (saved?.barLengths && !saved.defaultTypesSeeded) {
+    const existingTypes = saved.barLengths.map((b) => String(b.type ?? '').toLowerCase());
     for (const def of DEFAULT_BAR_LENGTHS) {
       if (def.type === 'Egyéb / alapértelmezett') continue;
       if (!existingTypes.includes(def.type.toLowerCase())) {
@@ -54,6 +55,7 @@ const useSettingsStore = create((set, get) => {
         }
       }
     }
+    saveToStorage(STORAGE_KEY, { ...initial, defaultTypesSeeded: true });
   }
 
   return {
@@ -185,7 +187,9 @@ const useSettingsStore = create((set, get) => {
     // Minden akcio után automatikusan meghívódik
     _persist: () => {
       const { barLengths, materialQualities, defaultCutLoss, defaultSetCount } = get();
-      saveToStorage(STORAGE_KEY, { barLengths, materialQualities, defaultCutLoss, defaultSetCount });
+      saveToStorage(STORAGE_KEY, {
+        barLengths, materialQualities, defaultCutLoss, defaultSetCount, defaultTypesSeeded: true,
+      });
     },
   };
 });

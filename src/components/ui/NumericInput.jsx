@@ -1,5 +1,5 @@
 // Validált numerikus beviteli mező — azonnali hibajelzés, onBlur mentés
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 function NumericInput({
   value,
@@ -17,11 +17,14 @@ function NumericInput({
   const [errorMessage, setErrorMessage] = useState('');
 
   // Szinkronizálás külső értékkel (pl. store reset)
-  useEffect(() => {
-    setLocalValue(String(value));
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    // Saját gépelésből jövő változásnál a beírt szöveget nem írjuk felül
+    if (parseFloat(localValue) !== value) setLocalValue(String(value));
     setIsValid(true);
     setErrorMessage('');
-  }, [value]);
+  }
 
   const validate = (val) => {
     const trimmed = val.trim();

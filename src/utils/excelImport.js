@@ -1,12 +1,17 @@
 // Excel/CSV import — P7+P8: fájl beolvasás + automatikus oszlopazonosítás
 import * as XLSX from 'xlsx';
+import { createId } from './id';
 
 // Tiltólista: ezek az oszlopnevek soha ne kerüljenek automatikusan hozzárendelésre
-const COLUMN_BLACKLIST = ['rajzszám', 'rajzszam', 'megnevezés', 'megnevezes', 'megjegyzés', 'megjegyzes', 'jel', 'szám', 'szam', 'sorszám', 'sorszam'];
+const COLUMN_BLACKLIST = ['rajzszám', 'rajzszam', 'megnevezés', 'megnevezes', 'megjegyzés', 'megjegyzes', 'jel', 'szám', 'szam', 'sorszám', 'sorszam', 'felület', 'felulet', 'átvette', 'atvette', 'dátum', 'datum', 'tömeg', 'tomeg'];
+
+// A „Darabszám" / „Db. szám" tartalmazza a tiltott „szám" szót, de érvényes oszlop
+const isBlacklisted = (cellStr) =>
+  !/^(darabsz|db)/.test(cellStr) && COLUMN_BLACKLIST.some((bl) => cellStr.includes(bl));
 
 // Oszlop-kulcsszavak az automatikus felismeréshez (kis-nagybetű érzéketlen)
 const COLUMN_PATTERNS = {
-  quality:   ['anyagminőség', 'anyagminoseg', 'minőség', 'minoseg', 'quality', 'anyag'],
+  quality:   ['anyagminőség', 'anyagminoseg', 'minőség', 'minoseg', 'quality'],
   type:      ['típus', 'tipus', 'type', 'anyagtípus', 'szelvény', 'szelveny'],
   size:      ['méret', 'meret', 'size', 'átmérő', 'atmero', 'profil', 'dimenzió', 'magasság', 'magassag', 'height', 'x'],
   size2:     ['szélesség', 'szelesseg', 'width', 'b', 'y'],
@@ -34,6 +39,21 @@ function matchPattern(cellStr, pattern) {
 }
 
 /**
+ * Egy fejléc-cellára illő mezők, elsőbbségi sorrendben.
+ * Az általános „anyag" szó csak a végén számít minőségnek, hogy az
+ * „Anyagtípus" oszlop típusként legyen felismerve.
+ */
+function matchFields(cell) {
+  const cellStr = String(cell).toLowerCase().trim();
+  if (!cellStr || isBlacklisted(cellStr)) return [];
+  const fields = Object.entries(COLUMN_PATTERNS)
+    .filter(([, patterns]) => patterns.some((p) => matchPattern(cellStr, p)))
+    .map(([field]) => field);
+  if (cellStr.includes('anyag') && !fields.includes('quality')) fields.push('quality');
+  return fields;
+}
+
+/**
  * Elfogadott fájl kiterjesztés ellenőrzése
  */
 export function validateFileType(fileName) {
@@ -42,11 +62,30 @@ export function validateFileType(fileName) {
 }
 
 /**
+ * CSV dekódolása: UTF-8 (BOM-mal vagy anélkül), UTF-16LE, ennek hiányában
+ * a magyar Excel alapértelmezett windows-1250 kódolása.
+ */
+function decodeCsv(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes);
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1250').decode(bytes);
+  }
+}
+
+/**
  * Excel/CSV fájl beolvasása ArrayBuffer-ből.
  * Visszaadja a workbook-ot és a munkalapnevek listáját.
  */
-export function parseWorkbook(arrayBuffer) {
-  const wb = XLSX.read(arrayBuffer, { type: 'array' });
+export function parseWorkbook(arrayBuffer, fileName = '') {
+  // CSV: raw, hogy az „1.500" szöveg maradjon, és a parseNumericField értelmezze
+  const wb = /\.csv$/i.test(fileName)
+    ? XLSX.read(decodeCsv(arrayBuffer), { type: 'string', raw: true })
+    : XLSX.read(arrayBuffer, { type: 'array' });
 
   if (!wb.SheetNames.length) {
     throw new Error('A fájl nem tartalmaz munkalapot.');
@@ -85,16 +124,7 @@ export function findHeaderRowIndex(allRows) {
     let score = 0;
 
     for (const cell of row) {
-      const cellStr = String(cell).toLowerCase().trim();
-      if (!cellStr) continue;
-      if (COLUMN_BLACKLIST.some((bl) => cellStr.includes(bl))) continue;
-
-      for (const patterns of Object.values(COLUMN_PATTERNS)) {
-        if (patterns.some((p) => matchPattern(cellStr, p))) {
-          score++;
-          break;
-        }
-      }
+      if (matchFields(cell).length > 0) score++;
     }
 
     if (score > bestScore) {
@@ -115,19 +145,9 @@ export function mapColumnsByHeader(headerRow) {
   const mapping = {};
 
   headerRow.forEach((cell, colIdx) => {
-    const cellStr = String(cell).toLowerCase().trim();
-    if (!cellStr) return;
-
-    // Tiltólistán lévő oszlopnevek kihagyása
-    if (COLUMN_BLACKLIST.some((bl) => cellStr.includes(bl))) return;
-
-    for (const [field, patterns] of Object.entries(COLUMN_PATTERNS)) {
-      if (mapping[field] !== undefined) continue; // már megvan
-      if (patterns.some((p) => matchPattern(cellStr, p))) {
-        mapping[field] = colIdx;
-        break;
-      }
-    }
+    // Az első olyan illeszkedő mező, amelyiknek még nincs oszlopa
+    const field = matchFields(cell).find((f) => mapping[f] === undefined);
+    if (field) mapping[field] = colIdx;
   });
 
   return mapping;
@@ -241,29 +261,68 @@ function matchCategoryToKnownType(categoryName, knownTypes) {
 }
 
 /**
+ * Szöveges szám értelmezése, magyar és angol tagolással.
+ * „6 000" → 6000, „1.500" → 1500, „1.250,5" → 1250.5, „1500,5" → 1500.5
+ * uncertain: az érték többféleképp is érthető, a felhasználónak ellenőriznie kell.
+ */
+function parseLocalizedNumber(rawValue) {
+  if (typeof rawValue === 'number') return { num: rawValue, uncertain: false };
+
+  const text = String(rawValue).trim().replace(/\s*(mm|db|pcs)\.?$/i, '');
+
+  // Szóközös ezres tagolás (a \s a nem törhető szóközt is lefedi)
+  if (/^\d{1,3}(\s\d{3})+([.,]\d+)?$/.test(text)) {
+    return { num: parseFloat(text.replace(/\s/g, '').replace(',', '.')), uncertain: false };
+  }
+  // Pontos vagy vesszős ezres tagolás; tizedesrész nélkül kétértelmű
+  const grouped = text.match(/^[1-9]\d{0,2}(?:(?:\.\d{3})+(,\d+)?|(?:,\d{3})+(\.\d+)?)$/);
+  if (grouped) {
+    const decimals = grouped[1] || grouped[2] || '';
+    const whole = text.slice(0, text.length - decimals.length).replace(/[.,]/g, '');
+    return { num: parseFloat(whole + decimals.replace(',', '.')), uncertain: !decimals };
+  }
+
+  const normalized = text.replace(',', '.');
+  return {
+    num: parseFloat(normalized),
+    uncertain: !/^[+-]?\d+(\.\d*)?$/.test(normalized),
+  };
+}
+
+/**
  * Szám mező validálása és konvertálása.
  * Visszaad: { value: number|'', warning: string|null }
  */
 function parseNumericField(rawValue, fieldLabel) {
-  if (!rawValue) return { value: '', warning: null };
+  if (rawValue == null || String(rawValue).trim() === '') return { value: '', warning: null };
 
-  // Tizedes vesszős formátum kezelése (pl. "1500,5" → "1500.5")
-  const normalized = String(rawValue).replace(',', '.');
-  const num = parseFloat(normalized);
+  const { num, uncertain } = parseLocalizedNumber(rawValue);
 
   if (isNaN(num)) {
     return { value: '', warning: `„${rawValue}" nem szám (${fieldLabel})` };
   }
-  if (num <= 0) {
+
+  const intVal = Math.round(num);
+
+  if (intVal <= 0) {
     return { value: '', warning: `${num} nem pozitív érték (${fieldLabel})` };
   }
   if (num > 100000) {
     return { value: '', warning: `${num} irreálisan nagy érték (${fieldLabel})` };
   }
 
-  const intVal = Math.round(num);
+  return {
+    value: intVal,
+    warning: uncertain ? `„${rawValue}" értelmezése: ${intVal} — ellenőrizd (${fieldLabel})` : null,
+  };
+}
 
-  return { value: intVal, warning: null };
+/**
+ * „Acél S235" → „S235", hogy ugyanaz az anyag ne kerüljön két csoportba.
+ * A puszta „Acél" nem anyagminőség, üresnek számít.
+ */
+function normalizeQuality(quality) {
+  return quality.replace(/^acél(\s+(?=\S*\d)|$)/i, '');
 }
 
 /**
@@ -283,12 +342,13 @@ function convertRows(dataRows, mapping) {
       return val !== undefined && val !== null ? String(val).trim() : '';
     };
 
-    const cutLengthRaw = getValue('cutLength');
-    const quantityRaw = getValue('quantity');
+    // Nyers érték: a valódi szám-cellát nem szabad szövegként újraértelmezni
+    const cutLengthRaw = row[mapping.cutLength];
+    const quantityRaw = row[mapping.quantity];
     const cutLengthResult = parseNumericField(cutLengthRaw, 'szabási hossz');
     const quantityResult = parseNumericField(quantityRaw, 'darabszám');
 
-    const id = String(Date.now()) + Math.random().toString(36).slice(2, 6);
+    const id = createId();
 
     // Figyelmeztetések gyűjtése (soronként + cellánként)
     const rowWarnings = [];
@@ -331,7 +391,7 @@ function convertRows(dataRows, mapping) {
 
     return {
       id,
-      quality: getValue('quality') || 'S235',
+      quality: normalizeQuality(getValue('quality')) || 'S235',
       type: getValue('type') || row._categoryType || row._pageType || '',
       size,
       cutLength: cutLengthResult.value,
@@ -512,49 +572,5 @@ export function importRows(allRows, sourceName, knownTypes = []) {
  * @param {string[]} knownTypes - Beállításokban lévő típusnevek (opcionális)
  */
 export function importSheet(wb, sheetName, knownTypes = []) {
-  const allRows = parseSheet(wb, sheetName);
-
-  const headerIdx = findHeaderRowIndex(allRows);
-
-  if (headerIdx >= 0) {
-    const headerRow = allRows[headerIdx];
-    const mapping = mapColumnsByHeader(headerRow);
-    let dataRows = allRows.slice(headerIdx + 1);
-    const detectedType = detectTypeFromTitle(allRows.slice(0, headerIdx), knownTypes);
-
-    // Anyaglista formátum: kategória sorokból típust olvasunk
-    const anyaglista = isAnyaglistaFormat(headerRow, dataRows, mapping);
-    let detectedCategories = null;
-    if (anyaglista) {
-      const result = preprocessAnyaglista(dataRows, mapping, knownTypes);
-      dataRows = result.rows;
-      detectedCategories = result.categories;
-    }
-
-    return {
-      mapping,
-      headerRow: headerRow.map(String),
-      dataRows,
-      sheetName,
-      autoDetected: true,
-      detectedType: anyaglista ? null : (detectedType || null),
-      detectedCategories,
-      columnCount: headerRow.length,
-    };
-  }
-
-  const maxCols = Math.max(...allRows.map((r) => r.length));
-  const mapping = maxCols === 5
-    ? { quality: 0, type: 1, size: 2, cutLength: 3, quantity: 4 }
-    : {};
-
-  return {
-    mapping,
-    headerRow: null,
-    dataRows: allRows,
-    sheetName,
-    autoDetected: maxCols === 5,
-    detectedType: null,
-    columnCount: maxCols,
-  };
+  return importRows(parseSheet(wb, sheetName), sheetName, knownTypes);
 }

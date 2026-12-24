@@ -1,10 +1,10 @@
 // PDF import — P10: pdfjs-dist alapú szövegkinyerés és táblázatépítés
-import * as pdfjsLib from 'pdfjs-dist';
-import { detectTypeFromTitle, mapColumnsByHeader } from './excelImport';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { detectTypeFromTitle, findHeaderRowIndex, mapColumnsByHeader } from './excelImport';
 
-// Worker beállítása (Vite bundler-hez)
+// Worker beállítása (Vite bundler-hez). A legacy build régebbi böngészőkben is fut.
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.mjs',
+  'pdfjs-dist/legacy/build/pdf.worker.mjs',
   import.meta.url,
 ).href;
 
@@ -578,7 +578,7 @@ export async function extractPagesAsTable(doc, pageNumbers, knownTypes = []) {
 
   // Megszámoljuk hány oldalon van saját fejléc
   const pagesWithHeaders = pageExtracts.filter(
-    (p) => p.rows.length > 0 && findHeaderInRows(p.rows) >= 0,
+    (p) => p.rows.length > 0 && findHeaderRowIndex(p.rows) >= 0,
   );
 
   // Ha legfeljebb 1 oldalnak van fejléce → eredeti viselkedés (egyetlen mapping)
@@ -600,7 +600,7 @@ function combinePagesSingleMapping(pageExtracts, knownTypes) {
   for (const { rows, isTransposed } of pageExtracts) {
     if (rows.length === 0) continue;
 
-    const headerIdx = findHeaderInRows(rows);
+    const headerIdx = findHeaderRowIndex(rows);
     const titleRows = headerIdx >= 0 ? rows.slice(0, headerIdx) : [];
     const pageType = detectTypeFromTitle(titleRows, knownTypes);
 
@@ -628,10 +628,10 @@ function combinePagesSingleMapping(pageExtracts, knownTypes) {
 
 /**
  * Normalizált összefűzés: minden oldalt saját fejlécével értelmez,
- * majd egységes [Típus, Méret, Szabási hossz, Db.] formátumba konvertál.
+ * majd egységes [Anyagminőség, Típus, Méret, Szabási hossz, Db.] formátumba konvertál.
  */
 function combinePagesNormalized(pageExtracts, knownTypes) {
-  const STANDARD_HEADER = ['Típus', 'Méret', 'Szabási hossz', 'Db.'];
+  const STANDARD_HEADER = ['Anyagminőség', 'Típus', 'Méret', 'Szabási hossz', 'Db.'];
   const normalizedRows = [];
   let firstPageTransposed = false;
   let lastMapping = null;
@@ -640,7 +640,7 @@ function combinePagesNormalized(pageExtracts, knownTypes) {
     if (rows.length === 0) continue;
     if (normalizedRows.length === 0) firstPageTransposed = isTransposed;
 
-    const headerIdx = findHeaderInRows(rows);
+    const headerIdx = findHeaderRowIndex(rows);
     const titleRows = headerIdx >= 0 ? rows.slice(0, headerIdx) : [];
     const pageType = detectTypeFromTitle(titleRows, knownTypes);
 
@@ -664,7 +664,8 @@ function combinePagesNormalized(pageExtracts, knownTypes) {
 
       const sizeParts = [getValue('size'), getValue('size2'), getValue('size3')].filter(Boolean);
       normalizedRows.push([
-        row._categoryType || pageType || '',
+        getValue('quality'),
+        getValue('type') || row._categoryType || pageType || '',
         sizeParts.join('x'),
         getValue('cutLength'),
         getValue('quantity'),
@@ -680,63 +681,6 @@ function combinePagesNormalized(pageExtracts, knownTypes) {
     allRows: [STANDARD_HEADER, ...normalizedRows],
     isTransposed: firstPageTransposed,
   };
-}
-
-// ─── Fejléc detektálás ──────────────────────────────────────────────────
-
-const COLUMN_PATTERNS = {
-  quality:   ['anyagminőség', 'anyagminoseg', 'minőség', 'minoseg', 'quality', 'anyag'],
-  type:      ['típus', 'tipus', 'type', 'anyagtípus', 'szelvény', 'szelveny'],
-  size:      ['méret', 'meret', 'size', 'átmérő', 'atmero', 'profil', 'dimenzió', 'magasság', 'magassag', 'height', 'x'],
-  size2:     ['szélesség', 'szelesseg', 'width', 'b', 'y'],
-  size3:     ['falvastagság', 'falvastagsag', 'falv.', 'vastagság', 'vastagsag', 'wall', 'thickness', 's'],
-  cutLength: ['hossz', 'szabási hossz', 'szabási', 'szabasi', 'length', 'hossz (mm)', 'hossz(mm)', 'l'],
-  quantity:  ['darabszám', 'darabszam', 'mennyiség', 'mennyiseg', 'quantity', 'pcs', 'db', 'db.'],
-};
-
-const COLUMN_BLACKLIST = ['rajzszám', 'rajzszam', 'megnevezés', 'megnevezes', 'megjegyzés', 'megjegyzes', 'jel', 'szám', 'szam', 'sorszám', 'sorszam', 'felület', 'felulet', 'átvette', 'atvette', 'dátum', 'datum', 'tömeg', 'tomeg'];
-
-function matchPattern(cellStr, pattern) {
-  if (pattern.length <= 2) {
-    if (cellStr === pattern) return true;
-    return cellStr.startsWith(pattern) && /^[\s(.)]/.test(cellStr.slice(pattern.length));
-  }
-  if (cellStr.includes(pattern)) return true;
-  // Csonkolt szöveg kezelése (pl. PDF: "átmér" → "átmérő")
-  if (cellStr.length >= 4 && pattern.startsWith(cellStr)) return true;
-  return false;
-}
-
-function scoreRow(row) {
-  let score = 0;
-  for (const cell of row) {
-    const cellStr = String(cell).toLowerCase().trim();
-    if (!cellStr) continue;
-    if (COLUMN_BLACKLIST.some((bl) => cellStr.includes(bl))) continue;
-    for (const patterns of Object.values(COLUMN_PATTERNS)) {
-      if (patterns.some((p) => matchPattern(cellStr, p))) {
-        score++;
-        break;
-      }
-    }
-  }
-  return score;
-}
-
-function findHeaderInRows(rows) {
-  let bestIndex = -1;
-  let bestScore = 0;
-  const searchLimit = Math.min(rows.length, 5);
-
-  for (let i = 0; i < searchLimit; i++) {
-    const s = scoreRow(rows[i]);
-    if (s > bestScore) {
-      bestScore = s;
-      bestIndex = i;
-    }
-  }
-
-  return bestScore >= 2 ? bestIndex : -1;
 }
 
 /**

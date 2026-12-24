@@ -1,12 +1,13 @@
 // F4 — Projekt mentés/betöltés vezérlő. A Navbar használja.
 // Egy <input type="file"> rejtve, két gomb, és egy felülírás-megerősítő modal.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSettingsStore from '../../store/settingsStore';
 import useProductsStore from '../../store/productsStore';
 import useCalculationStore from '../../store/calculationStore';
 import {
   buildProjectJson,
   downloadProjectJson,
+  isSameSettings,
   parseProjectJson,
   readFileAsText,
 } from '../../utils/projectExport';
@@ -17,7 +18,22 @@ function hasMeaningfulProductRow(rows) {
   );
 }
 
-function ConfirmOverwriteDialog({ projectName, onConfirm, onCancel }) {
+// A nem perzisztált projektadatok; a store-ok immutable-ek, ezért elég a
+// referenciákat összevetni a legutóbbi mentéssel/betöltéssel.
+function getProjectSnapshot() {
+  const { rows: productRows } = useProductsStore.getState();
+  const {
+    rows, projectName, cutLossOverride, setCountOverride, barLengthOverrides,
+  } = useCalculationStore.getState();
+  return [productRows, rows, projectName, cutLossOverride, setCountOverride, barLengthOverrides];
+}
+
+function hasProjectData() {
+  return hasMeaningfulProductRow(useProductsStore.getState().rows)
+    || useCalculationStore.getState().rows.length > 0;
+}
+
+function ConfirmOverwriteDialog({ projectName, losesData, losesSettings, onConfirm, onCancel }) {
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60]">
       <div className="bg-panel border border-border-subtle rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
@@ -25,10 +41,16 @@ function ConfirmOverwriteDialog({ projectName, onConfirm, onCancel }) {
           Projekt betöltése
         </h3>
         <p className="font-body text-sm text-text-secondary mb-4">
-          Az aktuális adatok (szabott termékek és kalkuláció) elvesznek
-          {projectName ? <> a <strong>„{projectName}"</strong> projekt betöltésekor</> : null}.
-          Biztosan folytatod?
+          {projectName ? <>A <strong>„{projectName}"</strong> projekt</> : 'A projekt'} betöltése
+          felülírja a következőket:
         </p>
+        <ul className="font-body text-sm text-text-primary list-disc ml-5 mb-4 space-y-1">
+          {losesData && <li>szabott termékek és kalkuláció</li>}
+          {losesSettings && (
+            <li>Beállítások: szálhosszak, anyagminőségek, alapértelmezett értékek</li>
+          )}
+        </ul>
+        <p className="font-body text-sm text-text-secondary mb-4">Biztosan folytatod?</p>
         <div className="flex justify-end gap-2">
           <button
             onClick={onCancel}
@@ -66,8 +88,20 @@ function Toast({ kind, message }) {
 
 function ProjectIO() {
   const fileInputRef = useRef(null);
-  const [pending, setPending] = useState(null); // { data, warnings }
+  const [pending, setPending] = useState(null); // { data, warnings, losesData, losesSettings }
   const [toast, setToast] = useState(null);     // { kind, message }
+
+  // Bezárás/frissítés előtt figyelmeztetés, ha van el nem mentett projektadat
+  const savedSnapshot = useRef(null);
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      const saved = savedSnapshot.current;
+      const isSaved = saved && getProjectSnapshot().every((v, i) => v === saved[i]);
+      if (hasProjectData() && !isSaved) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
 
   const showToast = (kind, message, ms = 3000) => {
     setToast({ kind, message });
@@ -84,6 +118,7 @@ function ProjectIO() {
     const calculation = useCalculationStore.getState();
     const payload = buildProjectJson({ settings, products, calculation });
     const filename = downloadProjectJson(payload, { projectName: payload.projectName });
+    savedSnapshot.current = getProjectSnapshot();
     showToast('success', `Mentve: ${filename}`);
   };
 
@@ -110,13 +145,11 @@ function ProjectIO() {
       return;
     }
 
-    const products = useProductsStore.getState();
-    const calculation = useCalculationStore.getState();
-    const hasExisting =
-      hasMeaningfulProductRow(products.rows) || calculation.rows.length > 0;
+    const losesData = hasProjectData();
+    const losesSettings = !isSameSettings(useSettingsStore.getState(), result.data.settings);
 
-    if (hasExisting) {
-      setPending(result);
+    if (losesData || losesSettings) {
+      setPending({ ...result, losesData, losesSettings });
     } else {
       applyLoad(result);
     }
@@ -132,6 +165,7 @@ function ProjectIO() {
       setCountOverride: data.calculation.setCountOverride,
       barLengthOverrides: data.calculation.barLengthOverrides,
     });
+    savedSnapshot.current = getProjectSnapshot();
     setPending(null);
     const name = data.projectName ? `„${data.projectName}"` : 'projekt';
     const warn = warnings && warnings.length > 0 ? ` (${warnings[0]})` : '';
@@ -167,6 +201,8 @@ function ProjectIO() {
       {pending && (
         <ConfirmOverwriteDialog
           projectName={pending.data.projectName}
+          losesData={pending.losesData}
+          losesSettings={pending.losesSettings}
           onConfirm={() => applyLoad(pending)}
           onCancel={() => setPending(null)}
         />

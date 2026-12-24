@@ -9,13 +9,6 @@ function EditableCell({ value, onChange, type = 'text', placeholder = '', valida
   const [isValid, setIsValid] = useState(true);
   const inputRef = useRef(null);
 
-  // Frissítjük a localValue-t ha a külső érték változik (pl. store reset)
-  useEffect(() => {
-    if (!isEditing) {
-      setLocalValue(String(value));
-    }
-  }, [value, isEditing]);
-
   // Automatikus fókusz szerkesztési módban
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -59,9 +52,30 @@ function EditableCell({ value, onChange, type = 'text', placeholder = '', valida
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' || e.key === 'Tab') {
-      e.preventDefault();
-      handleSave();
-      if (onNavigate) onNavigate(e.key);
+      // Hibás érték: a cellában maradunk, hogy a javítás ne vesszen el
+      const isUnchanged = localValue === String(value);
+      if (!isUnchanged && validate && !validate(localValue)) {
+        e.preventDefault();
+        setIsValid(false);
+        return;
+      }
+
+      if (onNavigate) {
+        e.preventDefault();
+        handleBlur();
+        onNavigate(e.key, e.shiftKey);
+        return;
+      }
+
+      // Saját navigáció nélkül a Tab a szomszédos szerkeszthető cellára lép;
+      // a szélső celláról a böngésző viszi tovább a fókuszt
+      const cells = [...document.querySelectorAll('[data-editable-cell]')];
+      const target = e.key === 'Tab'
+        ? cells[cells.indexOf(e.currentTarget) + (e.shiftKey ? -1 : 1)]
+        : null;
+      if (e.key === 'Enter' || target) e.preventDefault();
+      handleBlur();
+      target?.click();
     } else if (e.key === 'Escape') {
       handleDiscard();
     }
@@ -81,6 +95,7 @@ function EditableCell({ value, onChange, type = 'text', placeholder = '', valida
     return (
       <input
         ref={inputRef}
+        data-editable-cell
         type={type}
         value={localValue}
         onChange={handleChange}
@@ -98,6 +113,7 @@ function EditableCell({ value, onChange, type = 'text', placeholder = '', valida
 
   return (
     <span
+      data-editable-cell
       onClick={handleSpanClick}
       className="block w-full px-2 py-1 text-sm font-body text-text-primary cursor-pointer hover:bg-panel-hover rounded transition-colors min-h-[28px]"
       title="Kattints a szerkesztéshez"

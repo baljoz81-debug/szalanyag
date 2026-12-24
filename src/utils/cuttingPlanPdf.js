@@ -29,7 +29,9 @@ const BAR_LABEL_H = 4.5;
 const BAR_HEIGHT = 7;
 const BAR_PIECES_H = 4.5;
 const BAR_GAP = 3;
-const BAR_TOTAL_H = BAR_LABEL_H + BAR_HEIGHT + BAR_PIECES_H + BAR_GAP;
+// Egy sáv teljes magassága; a darab-lista több soros is lehet
+const getBarTotalH = (lineCount) =>
+  BAR_LABEL_H + BAR_HEIGHT + lineCount * BAR_PIECES_H + BAR_GAP;
 
 const SECTION_TITLE_H = 6;
 const SECTION_GAP = 4;
@@ -198,11 +200,12 @@ function drawSectionTitle(doc, x, y, group) {
 // Egy szabási sáv rajzolása
 // ────────────────────────────────────────────────────────────────────────
 
-function drawBar(doc, x, y, w, h, barLength, pieces, cutLoss) {
+export function drawBar(doc, x, y, w, h, barLength, pieces, cutLoss) {
   if (!Number.isFinite(barLength) || barLength <= 0) return;
   const scale = w / barLength;
 
   let cursor = 0;
+  const gaps = []; // { center, width } a darabok között, mm a lapon
   doc.setFont('Roboto', 'bold');
   doc.setFontSize(7);
 
@@ -223,15 +226,24 @@ function drawBar(doc, x, y, w, h, barLength, pieces, cutLoss) {
     }
     cursor += len;
 
-    if (idx < pieces.length - 1 && cutLoss > 0) {
-      const kx = cursor * scale;
-      // Vizuális minimum 0.9 mm — kis kerf-nél is jól látható fehér rés
-      const kw = Math.max(cutLoss * scale, 0.9);
-      doc.setFillColor(...COLOR_KERF);
-      doc.rect(x + kx, y, kw, h, 'F');
+    if (idx < pieces.length - 1) {
+      // Vizuális minimum, hogy a kis (0,9 mm) és a nulla (0,3 mm) vágási
+      // veszteségnél is látsszon a határ; keskeny darabot nem takarhat el
+      const nextW = (Number(pieces[idx + 1]?.length) || 0) * scale;
+      const minGap = Math.min(cutLoss > 0 ? 0.9 : 0.3, Math.min(pw, nextW) / 2);
+      gaps.push({
+        center: (cursor + cutLoss / 2) * scale,
+        width: Math.max(cutLoss * scale, minGap),
+      });
       cursor += cutLoss;
     }
   });
+
+  // A rések a darabok után készülnek, különben a következő darab eltakarná őket
+  doc.setFillColor(...COLOR_KERF);
+  for (const { center, width } of gaps) {
+    doc.rect(x + center - width / 2, y, width, h, 'F');
+  }
 
   // Maradék
   const used = cursor;
@@ -253,7 +265,6 @@ function drawBar(doc, x, y, w, h, barLength, pieces, cutLoss) {
       const lineX0 = x0 + off;
       const lineX1 = x0 + off + h;
       const lineY0 = y;
-      const lineY1 = y + h;
       // Klippelés a [x0, x1] intervallumra
       const a = Math.max(x0, lineX0);
       const b = Math.min(x1, lineX1);
@@ -267,8 +278,13 @@ function drawBar(doc, x, y, w, h, barLength, pieces, cutLoss) {
     if (rw >= 12) {
       doc.setFont('Roboto', 'normal');
       doc.setFontSize(7);
-      doc.setTextColor(...COLOR_TEXT_SECONDARY);
-      doc.text(fmtMm(remainder), x + rx + rw / 2, y + h / 2 + 0.6, {
+      // Csíkozás nélküli háttér a szám mögé, hogy olvasható legyen
+      const label = fmtMm(remainder);
+      const labelW = doc.getTextWidth(label) + 2;
+      doc.setFillColor(...COLOR_REMAINDER_FILL);
+      doc.rect(x + rx + (rw - labelW) / 2, y + 1.5, labelW, h - 3, 'F');
+      doc.setTextColor(...COLOR_TEXT_PRIMARY);
+      doc.text(label, x + rx + rw / 2, y + h / 2 + 0.6, {
         align: 'center', baseline: 'middle',
       });
     }
@@ -306,36 +322,46 @@ function drawBarLabel(doc, x, y, planGroup, barLength) {
   doc.text(right, x + CONTENT_W, y + 3, { align: 'right' });
 }
 
-function drawPiecesSummary(doc, x, y, pieces) {
-  const summary = summarizePieces(pieces);
-  if (summary.length === 0) return;
-  doc.setFont('Roboto', 'normal');
-  doc.setFontSize(8);
-
-  let cursorX = x;
+// A darab-lista sorokra tördelve: [[{ x, lenStr, lenW, xW, cntStr }]]
+export function layoutPiecesSummary(doc, pieces, maxWidth = CONTENT_W) {
   const SPACING = 3;
-  for (const { length, count } of summary) {
-    // hossz fekete
-    doc.setTextColor(...COLOR_TEXT_PRIMARY);
+  const lines = [];
+  let cursorX = 0;
+  doc.setFontSize(8);
+  for (const { length, count } of summarizePieces(pieces)) {
     const lenStr = fmtMm(length);
-    doc.text(lenStr, cursorX, y + 3);
-    const lenW = doc.getTextWidth(lenStr);
-
-    // ×N db
-    doc.setTextColor(...COLOR_TEXT_SECONDARY);
-    const xStr = '×';
-    doc.text(xStr, cursorX + lenW, y + 3);
-    const xW = doc.getTextWidth(xStr);
-
-    doc.setTextColor(...COLOR_ACCENT);
-    doc.setFont('Roboto', 'bold');
     const cntStr = `${count} db`;
-    doc.text(cntStr, cursorX + lenW + xW, y + 3);
-    const cntW = doc.getTextWidth(cntStr);
     doc.setFont('Roboto', 'normal');
+    const lenW = doc.getTextWidth(lenStr);
+    const xW = doc.getTextWidth('×');
+    doc.setFont('Roboto', 'bold');
+    const width = lenW + xW + doc.getTextWidth(cntStr);
 
-    cursorX += lenW + xW + cntW + SPACING;
+    if (lines.length === 0 || cursorX + width > maxWidth) {
+      lines.push([]);
+      cursorX = 0;
+    }
+    lines[lines.length - 1].push({ x: cursorX, lenStr, lenW, xW, cntStr });
+    cursorX += width + SPACING;
   }
+  return lines;
+}
+
+function drawPiecesSummary(doc, x, y, lines) {
+  doc.setFontSize(8);
+  lines.forEach((line, i) => {
+    const baseline = y + i * BAR_PIECES_H + 3;
+    for (const item of line) {
+      doc.setFont('Roboto', 'normal');
+      doc.setTextColor(...COLOR_TEXT_PRIMARY);
+      doc.text(item.lenStr, x + item.x, baseline);
+      doc.setTextColor(...COLOR_TEXT_SECONDARY);
+      doc.text('×', x + item.x + item.lenW, baseline);
+      doc.setFont('Roboto', 'bold');
+      doc.setTextColor(...COLOR_ACCENT);
+      doc.text(item.cntStr, x + item.x + item.lenW + item.xW, baseline);
+    }
+  });
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -369,9 +395,12 @@ export async function buildCuttingPlanPdf({ groups = [], cutLoss = 0, projectNam
   const pageBottom = PAGE_H - MARGIN_BOTTOM;
 
   for (const g of renderableGroups) {
-    const planGroups = groupIdenticalBars(g.bars);
+    const planGroups = groupIdenticalBars(g.bars).map((pg) => ({
+      ...pg,
+      pieceLines: layoutPiecesSummary(doc, pg.representative.pieces),
+    }));
 
-    if (y + SECTION_TITLE_H + BAR_TOTAL_H > pageBottom) {
+    if (y + SECTION_TITLE_H + getBarTotalH(planGroups[0].pieceLines.length) > pageBottom) {
       doc.addPage();
       y = MARGIN_TOP;
     }
@@ -379,7 +408,7 @@ export async function buildCuttingPlanPdf({ groups = [], cutLoss = 0, projectNam
     y += SECTION_TITLE_H;
 
     for (const pg of planGroups) {
-      if (y + BAR_TOTAL_H > pageBottom) {
+      if (y + getBarTotalH(pg.pieceLines.length) > pageBottom) {
         doc.addPage();
         y = MARGIN_TOP;
       }
@@ -387,8 +416,8 @@ export async function buildCuttingPlanPdf({ groups = [], cutLoss = 0, projectNam
       y += BAR_LABEL_H;
       drawBar(doc, MARGIN_X, y, CONTENT_W, BAR_HEIGHT, g.barLength, pg.representative.pieces, cutLoss);
       y += BAR_HEIGHT;
-      drawPiecesSummary(doc, MARGIN_X, y, pg.representative.pieces);
-      y += BAR_PIECES_H + BAR_GAP;
+      drawPiecesSummary(doc, MARGIN_X, y, pg.pieceLines);
+      y += pg.pieceLines.length * BAR_PIECES_H + BAR_GAP;
     }
 
     y += SECTION_GAP;

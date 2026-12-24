@@ -126,6 +126,19 @@ export function parseProjectJson(text) {
   return { ok: true, data, warnings };
 }
 
+// ────────── Összehasonlítás ──────────
+
+// Tartalmi egyezés, a belső sorazonosítók figyelmen kívül hagyásával.
+export function isSameSettings(a, b) {
+  const normalize = (s) => JSON.stringify([
+    (s?.barLengths ?? []).map((bl) => [bl.type, bl.length]),
+    (s?.materialQualities ?? []).map((q) => q.name),
+    s?.defaultCutLoss,
+    s?.defaultSetCount,
+  ]);
+  return normalize(a) === normalize(b);
+}
+
 // ────────── Fájl beolvasás (browser) ──────────
 
 export function readFileAsText(file) {
