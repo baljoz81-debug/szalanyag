@@ -1,5 +1,5 @@
 // Szabott termékek oldal — P5–P10 + P12: import + átvitel a kalkulációhoz
-import { useRef, useState, useCallback } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useProductsStore from '../store/productsStore';
 import useSettingsStore from '../store/settingsStore';
@@ -12,6 +12,7 @@ import { validateFileType, parseWorkbook, importSheet, importRows, applyMapping 
 import { openPdf, extractPagesAsTable, validatePdfFileType } from '../utils/pdfImport';
 import { exportProductsToExcel, exportProductsToPdf, buildProductsTsv } from '../utils/productsExport';
 import { copyTextToClipboard } from '../utils/clipboardExport';
+import { takePendingImportFile } from '../utils/pendingImport';
 
 function SheetSelectorDialog({ sheetNames, onSelect, onCancel }) {
   return (
@@ -206,8 +207,9 @@ function CutProductsPage() {
 
   // P9: Mapping dialog jóváhagyása → sorok konvertálása → import mód (ha kell)
   const handleMappingApply = useCallback((mapping, detectedType) => {
-    const { dataRows, sheetName } = pendingMapping;
-    const { rows: importedRows, warnings, warningCells: newWarningCells } = applyMapping(dataRows, mapping, detectedType);
+    const { dataRows, sheetName, importWarnings = [] } = pendingMapping;
+    const { rows: importedRows, warnings: rowWarnings, warningCells: newWarningCells } = applyMapping(dataRows, mapping, detectedType);
+    const warnings = [...importWarnings, ...rowWarnings];
 
     if (importedRows.length === 0) {
       setImportMsg({ type: 'error', text: 'A kiválasztott oszlopokból nem nyerhető ki feldolgozható adat.' });
@@ -237,12 +239,7 @@ function CutProductsPage() {
     }
   }, [pendingSheets, knownTypes]);
 
-  const handleFileChange = useCallback(async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    e.target.value = '';
-
+  const importExcelFile = useCallback(async (file) => {
     if (!validateFileType(file.name)) {
       setImportMsg({ type: 'error', text: 'Csak .xlsx, .xls és .csv fájlok támogatottak.' });
       return;
@@ -274,7 +271,7 @@ function CutProductsPage() {
 
   const processPdfPages = useCallback(async (doc, fileName, pages) => {
     try {
-      const { allRows } = await extractPagesAsTable(doc, pages, knownTypes);
+      const { allRows, skippedPages } = await extractPagesAsTable(doc, pages, knownTypes);
 
       if (allRows.length === 0) {
         setImportMsg({ type: 'error', text: 'A kiválasztott oldalakból nem nyerhető ki szöveges tartalom. Szkennelt/képes PDF nem támogatott.' });
@@ -283,7 +280,10 @@ function CutProductsPage() {
 
       const sourceName = `${fileName} (${pages.length === 1 ? `${pages[0]}. oldal` : `${pages[0]}–${pages[pages.length - 1]}. oldal`})`;
       const result = importRows(allRows, sourceName, knownTypes);
-      setPendingMapping(result);
+      const importWarnings = skippedPages.length > 0
+        ? [`Kihagyott oldalak (nincs rajtuk felismerhető szabási táblázat): ${skippedPages.join(', ')}`]
+        : [];
+      setPendingMapping({ ...result, importWarnings });
     } catch (err) {
       setImportMsg({ type: 'error', text: err.message || 'Hiba a PDF feldolgozásakor.' });
     } finally {
@@ -291,12 +291,7 @@ function CutProductsPage() {
     }
   }, [knownTypes]);
 
-  const handlePdfFileChange = useCallback(async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    e.target.value = '';
-
+  const importPdfFile = useCallback(async (file) => {
     if (!validatePdfFileType(file.name)) {
       setImportMsg({ type: 'error', text: 'Csak .pdf fájlok támogatottak.' });
       return;
@@ -328,6 +323,20 @@ function CutProductsPage() {
       setImporting(false);
     }
   }, [processPdfPages]);
+
+  const handleFileChange = (e, importFile) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // ugyanaz a fájl újra kiválasztható legyen
+    if (file) importFile(file);
+  };
+
+  // A Kalkuláció kezdőoldalán kiválasztott fájl betöltése
+  useEffect(() => {
+    const file = takePendingImportFile();
+    if (!file) return;
+    if (validatePdfFileType(file.name)) importPdfFile(file);
+    else importExcelFile(file);
+  }, [importPdfFile, importExcelFile]);
 
   const handlePdfPageConfirm = useCallback(async (pages) => {
     const { doc, fileName } = pendingPdf;
@@ -366,7 +375,7 @@ function CutProductsPage() {
   return (
     <main className="max-w-7xl mx-auto px-4 py-6">
       <h1 className="font-heading text-2xl text-text-primary mb-1">
-        Szabott termékek
+        Darabok
       </h1>
       <p className="font-body text-text-secondary mb-4">
         Vágandó darabok felvitele és importálása
@@ -449,7 +458,7 @@ function CutProductsPage() {
             ref={fileInputRef}
             type="file"
             accept=".xlsx,.xls,.csv"
-            onChange={handleFileChange}
+            onChange={(e) => handleFileChange(e, importExcelFile)}
             className="hidden"
           />
 
@@ -457,7 +466,7 @@ function CutProductsPage() {
             ref={pdfInputRef}
             type="file"
             accept=".pdf"
-            onChange={handlePdfFileChange}
+            onChange={(e) => handleFileChange(e, importPdfFile)}
             className="hidden"
           />
 

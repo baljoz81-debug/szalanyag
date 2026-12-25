@@ -5,7 +5,9 @@
 import { useMemo, useState, useCallback } from 'react';
 import BarLengthEditor from './BarLengthEditor';
 import CuttingPlanBar from './CuttingPlanBar';
+import MiniCuttingBars from './MiniCuttingBars';
 import { groupIdenticalBars, formatBarIndices } from '../../utils/cuttingPlanGroups';
+import { utilizationColor } from '../../utils/utilization';
 
 const Caret = ({ open }) => (
   <span
@@ -17,12 +19,6 @@ const Caret = ({ open }) => (
     ▶
   </span>
 );
-
-const utilizationColor = (u) => {
-  if (u >= 0.8) return 'text-status-green';
-  if (u >= 0.6) return 'text-status-yellow';
-  return 'text-status-red';
-};
 
 const Empty = ({ children }) => (
   <span className="text-text-secondary italic">{children ?? '—'}</span>
@@ -82,6 +78,20 @@ function FragmentRow({
             <span>{g.size || <Empty />}</span>
           </div>
         </td>
+        <td className="hidden lg:table-cell py-2 px-3 w-56">
+          {canShowPlan && (
+            <button
+              type="button"
+              onClick={onTogglePlan}
+              className="block w-full rounded hover:opacity-80 transition-opacity"
+              aria-expanded={planOpen}
+              aria-label={planOpen ? 'Részletes szabási terv elrejtése' : 'Részletes szabási terv mutatása'}
+              title={planOpen ? 'Részletek elrejtése' : 'Részletes szabási terv'}
+            >
+              <MiniCuttingBars bars={g.bars} barLength={g.barLength} cutLoss={cutLoss} />
+            </button>
+          )}
+        </td>
         <td className="py-2 px-3 text-right tabular-nums">
           <BarLengthEditor
             value={g.barLength}
@@ -109,7 +119,7 @@ function FragmentRow({
       </tr>
       {planOpen && canShowPlan && (
         <tr className="border-b border-border-subtle/40">
-          <td colSpan={6} className="py-3 px-3 bg-app-bg/40">
+          <td colSpan={7} className="py-3 px-3 bg-app-bg/40">
             <CuttingPlanList bars={g.bars} barLength={g.barLength} cutLoss={cutLoss} />
           </td>
         </tr>
@@ -279,6 +289,7 @@ function CalculationGroupedTable({
                     <thead>
                       <tr className="text-text-secondary border-b border-border-subtle">
                         <th className="text-left  py-2 px-3 font-medium">Méret</th>
+                        <th className="hidden lg:table-cell text-left py-2 px-3 font-medium">Szabási minta</th>
                         <th className="text-right py-2 px-3 font-medium">Szálhossz (mm)</th>
                         <th className="text-right py-2 px-3 font-medium">Szükséges anyagmennyiség (m)</th>
                         <th className="text-right py-2 px-3 font-medium">Teljes szálak (db)</th>

@@ -1,6 +1,6 @@
 // Kalkulációs főoldal Zustand store — P13
 // A productsStore-ból átvett sorok másolatát tárolja, override-okkal együtt.
-// Nem persistál localStorage-ba — az F4 fázis fogja JSON exportként/importként kezelni.
+// A böngészőbe mentést az utils/autosave.js végzi, a fájlba mentést a ProjectIO.
 import { create } from 'zustand';
 import { createId, ensureUniqueIds } from '../utils/id';
 

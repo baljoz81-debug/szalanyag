@@ -292,6 +292,23 @@ export function calculatePackingWithSolutions({ rows = [], barLengths = [], cutL
   };
 }
 
+/**
+ * A szálak fel nem használt része milliméterben.
+ * remainder: a szálvégek összesen; kerf: a vágásokra elment anyag.
+ */
+export function calculateWaste(groups) {
+  let remainder = 0;
+  let kerf = 0;
+  for (const g of groups) {
+    for (const bar of g.bars) {
+      const pieces = bar.pieces.reduce((sum, p) => sum + Number(p.length), 0);
+      remainder += g.barLength - bar.usedLength;
+      kerf += bar.usedLength - pieces;
+    }
+  }
+  return { remainder, kerf };
+}
+
 export function summarizeForDisplay(result, fullThreshold = FULL_BAR_THRESHOLD) {
   const groups = result.groups.map((g) => ({
     ...g,

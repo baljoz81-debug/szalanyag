@@ -20,12 +20,15 @@ export function loadFromStorage(key) {
  * Elment egy értéket a localStorage-ba JSON.stringify-olva.
  * @param {string} key - localStorage kulcs
  * @param {any} data - Mentendő adat (JSON-serializable)
+ * @returns {boolean} - sikerült-e a mentés
  */
 export function saveToStorage(key, data) {
   try {
     localStorage.setItem(key, JSON.stringify(data));
+    return true;
   } catch (e) {
     console.warn(`localStorage írási hiba [${key}]:`, e);
+    return false;
   }
 }
 

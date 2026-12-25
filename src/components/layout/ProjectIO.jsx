@@ -11,14 +11,10 @@ import {
   parseProjectJson,
   readFileAsText,
 } from '../../utils/projectExport';
+import { useAutosaveStatus } from '../../utils/autosave';
+import { isMeaningfulRow } from '../../utils/rows';
 
-function hasMeaningfulProductRow(rows) {
-  return (rows || []).some(
-    (r) => r && (r.quality || r.type || r.size || r.cutLength || r.quantity),
-  );
-}
-
-// A nem perzisztált projektadatok; a store-ok immutable-ek, ezért elég a
+// A projekt adatai; a store-ok immutable-ek, ezért elég a
 // referenciákat összevetni a legutóbbi mentéssel/betöltéssel.
 function getProjectSnapshot() {
   const { rows: productRows } = useProductsStore.getState();
@@ -29,7 +25,7 @@ function getProjectSnapshot() {
 }
 
 function hasProjectData() {
-  return hasMeaningfulProductRow(useProductsStore.getState().rows)
+  return useProductsStore.getState().rows.some(isMeaningfulRow)
     || useCalculationStore.getState().rows.length > 0;
 }
 
@@ -45,7 +41,7 @@ function ConfirmOverwriteDialog({ projectName, losesData, losesSettings, onConfi
           felülírja a következőket:
         </p>
         <ul className="font-body text-sm text-text-primary list-disc ml-5 mb-4 space-y-1">
-          {losesData && <li>szabott termékek és kalkuláció</li>}
+          {losesData && <li>darabok és kalkuláció</li>}
           {losesSettings && (
             <li>Beállítások: szálhosszak, anyagminőségek, alapértelmezett értékek</li>
           )}
@@ -63,6 +59,34 @@ function ConfirmOverwriteDialog({ projectName, losesData, losesSettings, onConfi
             className="px-5 py-2 bg-accent text-white rounded font-body text-sm hover:bg-accent-hover transition-colors"
           >
             Betöltés
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmNewDialog({ onConfirm, onCancel }) {
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60]">
+      <div className="bg-panel border border-border-subtle rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
+        <h3 className="font-heading text-lg text-text-primary mb-2">Új projekt</h3>
+        <p className="font-body text-sm text-text-secondary mb-4">
+          A darabok és a kalkuláció törlődnek, a beállítások megmaradnak. Ha később még kell
+          a mostani projekt, előbb mentsd fájlba.
+        </p>
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="px-4 py-2 text-text-secondary font-body text-sm hover:text-text-primary transition-colors"
+          >
+            Mégse
+          </button>
+          <button
+            onClick={onConfirm}
+            className="px-5 py-2 bg-accent text-white rounded font-body text-sm hover:bg-accent-hover transition-colors"
+          >
+            Törlés és új projekt
           </button>
         </div>
       </div>
@@ -91,10 +115,15 @@ function ProjectIO() {
   const [pending, setPending] = useState(null); // { data, warnings, losesData, losesSettings }
   const [toast, setToast] = useState(null);     // { kind, message }
 
-  // Bezárás/frissítés előtt figyelmeztetés, ha van el nem mentett projektadat
+  const [confirmNew, setConfirmNew] = useState(false);
+  const autosaveOk = useAutosaveStatus((s) => s.ok);
+
+  // Bezárás előtt csak akkor figyelmeztetünk, ha az automatikus mentés nem
+  // működik, és az adat fájlba sincs elmentve
   const savedSnapshot = useRef(null);
   useEffect(() => {
     const handleBeforeUnload = (e) => {
+      if (useAutosaveStatus.getState().ok) return;
       const saved = savedSnapshot.current;
       const isSaved = saved && getProjectSnapshot().every((v, i) => v === saved[i]);
       if (hasProjectData() && !isSaved) e.preventDefault();
@@ -120,6 +149,17 @@ function ProjectIO() {
     const filename = downloadProjectJson(payload, { projectName: payload.projectName });
     savedSnapshot.current = getProjectSnapshot();
     showToast('success', `Mentve: ${filename}`);
+  };
+
+  const startNewProject = () => {
+    useProductsStore.getState().replaceRows([]);
+    useCalculationStore.getState().hydrate();
+    setConfirmNew(false);
+  };
+
+  const handleNewClick = () => {
+    if (hasProjectData()) setConfirmNew(true);
+    else startNewProject();
   };
 
   const handleLoadClick = () => {
@@ -175,10 +215,26 @@ function ProjectIO() {
   return (
     <>
       <div className="flex items-center gap-2">
+        {!autosaveOk && (
+          <span
+            role="alert"
+            className="font-body text-xs text-danger max-w-36 leading-tight"
+            title="A böngésző tárhelye megtelt vagy le van tiltva"
+          >
+            Nincs automatikus mentés, ments fájlba!
+          </span>
+        )}
+        <button
+          onClick={handleNewClick}
+          className="px-3 py-1.5 text-text-secondary hover:text-text-primary font-body text-sm border border-border-subtle rounded hover:border-text-secondary transition-colors"
+          title="Új, üres projekt kezdése"
+        >
+          Új
+        </button>
         <button
           onClick={handleSave}
           className="px-3 py-1.5 text-text-secondary hover:text-text-primary font-body text-sm border border-border-subtle rounded hover:border-text-secondary transition-colors"
-          title="Az aktuális projekt mentése JSON fájlba"
+          title="Az aktuális projekt mentése fájlba (a böngésző magától is megőrzi)"
         >
           Mentés
         </button>
@@ -197,6 +253,10 @@ function ProjectIO() {
           onChange={handleFileChange}
         />
       </div>
+
+      {confirmNew && (
+        <ConfirmNewDialog onConfirm={startNewProject} onCancel={() => setConfirmNew(false)} />
+      )}
 
       {pending && (
         <ConfirmOverwriteDialog
