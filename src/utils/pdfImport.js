@@ -33,6 +33,11 @@ async function extractPageItems(doc, pageNum) {
       x: Math.round(item.transform[4]),
       y: Math.round(item.transform[5]),
       width: Math.round(item.width),
+      // Kerekítés nélküli vízszintes kiterjedés a szövegtöredékek összefűzéséhez;
+      // elforgatott szövegnél az x nem az olvasási irány, ott nem használható
+      left: item.transform[4],
+      right: item.transform[4] + item.width,
+      horizontal: Math.abs(item.transform[1]) < 0.01 && item.transform[0] > 0,
     }));
 
   return { items, pageWidth: viewport.width, pageHeight: viewport.height };
@@ -498,14 +503,44 @@ function buildRowCells(rowItems, columnBoundaries) {
   return cells;
 }
 
-function buildNormalTable(rowMap, items) {
-  const columnBoundaries = detectColumnBoundaries(items);
+/**
+ * Egy cella széttördelt szövegének összefűzése. Az „ő"/„ű" sok PDF-ben külön
+ * darabként jön („Bölcs" + „ő" + „oldal"), ami hamis oszlopokat hozna létre.
+ */
+function mergeTextFragments(rowItems) {
+  const MAX_GAP = 3;
+  const isNumber = (str) => /^[\d.,\s]+$/.test(str);
+  const merged = [];
+
+  for (const item of [...rowItems].sort((a, b) => a.x - b.x)) {
+    const prev = merged[merged.length - 1];
+    const gap = prev ? item.left - prev.right : Infinity;
+    const joinable = prev && prev.horizontal && item.horizontal
+      && Math.abs(prev.y - item.y) <= 1
+      && Math.abs(gap) <= MAX_GAP
+      && !(isNumber(prev.str) && isNumber(item.str));
+
+    if (joinable) {
+      const needsSpace = gap > 1 && !/\s$/.test(prev.str) && !/^\s/.test(item.str);
+      prev.str += (needsSpace ? ' ' : '') + item.str;
+      prev.right = item.right;
+    } else {
+      merged.push({ ...item });
+    }
+  }
+
+  return merged;
+}
+
+function buildNormalTable(rowMap) {
+  const mergedRows = [...rowMap.values()]
+    .filter((rowItems) => rowItems.length > 0)
+    .map(mergeTextFragments);
+  const columnBoundaries = detectColumnBoundaries(mergedRows.flat());
   if (columnBoundaries.length === 0) return [];
 
   const table = [];
-  for (const [, rowItems] of rowMap) {
-    if (rowItems.length === 0) continue;
-    rowItems.sort((a, b) => a.x - b.x);
+  for (const rowItems of mergedRows) {
     const cells = buildRowCells(rowItems, columnBoundaries);
     table.push(cells);
   }
@@ -542,21 +577,13 @@ export async function extractPageAsTable(doc, pageNum) {
 
   const isTransposed = detectTransposedLayout(rowMap);
 
-  // Cím sorok kinyerése a nyers rowMap-ből (pl. "Laposvas szabásjegyzék")
-  // A buildNormalTable az oszlophatárokkal széttörheti a cím szövegét,
-  // ezért a nyers item-ekből kell kiolvasni és visszahelyettesíteni.
-  const titleRows = extractTitleRows(rowMap);
-
   let table;
   if (isTransposed) {
-    table = [...titleRows, ...buildTransposedTable(rowMap)];
+    // Cím sorok a nyers rowMap-ből (pl. "Laposvas szabásjegyzék")
+    table = [...extractTitleRows(rowMap), ...buildTransposedTable(rowMap)];
   } else {
-    table = buildNormalTable(rowMap, items);
-    // A normál tábla első N sora a cím sorok hibásan feldarabolva —
-    // cseréljük a nyers, helyes cím sorokra
-    if (titleRows.length > 0) {
-      table = [...titleRows, ...table.slice(titleRows.length)];
-    }
+    // A cím a saját sorában marad: a fejlécet és az adatsorokat nem írhatja felül
+    table = buildNormalTable(rowMap);
   }
 
   table = filterHeaderFooterRows(table);
@@ -576,18 +603,60 @@ export async function extractPagesAsTable(doc, pageNumbers, knownTypes = []) {
     pageExtracts.push({ pageNum, ...result });
   }
 
+  const { usable, skippedPages } = selectUsablePages(pageExtracts);
+
   // Megszámoljuk hány oldalon van saját fejléc
-  const pagesWithHeaders = pageExtracts.filter(
-    (p) => p.rows.length > 0 && findHeaderRowIndex(p.rows) >= 0,
-  );
+  const pagesWithHeaders = usable.filter((p) => findHeaderRowIndex(p.rows) >= 0);
 
   // Ha legfeljebb 1 oldalnak van fejléce → eredeti viselkedés (egyetlen mapping)
   if (pagesWithHeaders.length <= 1) {
-    return combinePagesSingleMapping(pageExtracts, knownTypes);
+    return { ...combinePagesSingleMapping(usable, knownTypes), skippedPages };
   }
 
   // Több különböző fejléc → oldalanként normalizálunk egységes formátumra
-  return combinePagesNormalized(pageExtracts, knownTypes);
+  return { ...combinePagesNormalized(usable, knownTypes), skippedPages };
+}
+
+/**
+ * Az importálható oldalak kiválogatása.
+ * - Saját fejléces oldal: csak ha van benne típus, méret vagy hossz oszlop
+ *   (az „Átvételi lap" pl. csak megnevezést és darabszámot tartalmaz).
+ * - Fejléc nélküli oldal: csak ha az előző táblázat folytatása lehet, azaz
+ *   ugyanolyan elrendezésű és oszlopszámú; különben idegen oszlopkiosztást kapna.
+ * Ha egyik oldalon sincs használható fejléc, minden oldal marad, és a
+ * felhasználó kézzel rendeli hozzá az oszlopokat.
+ */
+function selectUsablePages(pageExtracts) {
+  const usable = [];
+  const skippedPages = [];
+  let current = null; // az utolsó használható fejléces oldal
+  let foundHeader = false;
+
+  for (const page of pageExtracts) {
+    const headerIdx = findHeaderRowIndex(page.rows);
+    let keep;
+
+    if (headerIdx >= 0) {
+      const mapping = mapColumnsByHeader(page.rows[headerIdx]);
+      keep = ['type', 'size', 'cutLength'].some((field) => mapping[field] !== undefined);
+      current = keep
+        ? { isTransposed: page.isTransposed, columnCount: page.rows[headerIdx].length }
+        : null;
+      foundHeader = foundHeader || keep;
+    } else {
+      keep = page.rows.length > 0 && current !== null
+        && page.isTransposed === current.isTransposed
+        && Math.max(...page.rows.map((row) => row.length)) === current.columnCount;
+    }
+
+    if (keep) usable.push(page);
+    else skippedPages.push(page.pageNum);
+  }
+
+  if (!foundHeader) {
+    return { usable: pageExtracts.filter((p) => p.rows.length > 0), skippedPages: [] };
+  }
+  return { usable, skippedPages };
 }
 
 /**

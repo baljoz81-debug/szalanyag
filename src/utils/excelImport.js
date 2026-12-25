@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import { createId } from './id';
 
 // Tiltólista: ezek az oszlopnevek soha ne kerüljenek automatikusan hozzárendelésre
-const COLUMN_BLACKLIST = ['rajzszám', 'rajzszam', 'megnevezés', 'megnevezes', 'megjegyzés', 'megjegyzes', 'jel', 'szám', 'szam', 'sorszám', 'sorszam', 'felület', 'felulet', 'átvette', 'atvette', 'dátum', 'datum', 'tömeg', 'tomeg'];
+const COLUMN_BLACKLIST = ['rajzszám', 'rajzszam', 'megnevezés', 'megnevezes', 'megjegyzés', 'megjegyzes', 'jel', 'szám', 'szam', 'sorszám', 'sorszam', 's.sz', 'felület', 'felulet', 'átvette', 'atvette', 'dátum', 'datum', 'tömeg', 'tomeg'];
 
 // A „Darabszám" / „Db. szám" tartalmazza a tiltott „szám" szót, de érvényes oszlop
 const isBlacklisted = (cellStr) =>
